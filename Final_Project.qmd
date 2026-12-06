@@ -1,0 +1,196 @@
+---
+title: "Final Project"
+author: "Trevor Schmidt"
+format:
+  html:
+    toc: true
+    toc-location: left
+    self-contained: true
+jupyter: python3
+---
+
+# Does Last Season's Performance Predict This Season's MVP Votes?
+
+## The Data 
+The data we collected comes from the Lahman Baseball Database. I used three main files to create my predictions. I chose  to use a batting, which has every players hitting stats organzied by year. The People's database to recieve the players names and birth years. Lastly, I chose the AwardsSharePlayers because it has the MVP votes for every player who has qualified. 
+
+## The Question
+Can a player's offesnive stats from a previous season predict wheter they will win the MVP in the following season?
+
+```{python}
+import pandas as pd
+import statsmodels.api as sm
+import matplotlib.pyplot as plt
+```
+
+
+```{python}
+batting = pd.read_csv("/Users/trevorschmidt/Downloads/Final_Project/Batting.csv")
+people = pd.read_csv("/Users/trevorschmidt/Downloads/Final_Project/People.csv")
+votes = pd.read_csv("/Users/trevorschmidt/Downloads/Final_Project/AwardsSharePlayers.csv")
+batting.head()
+people.head()
+votes.head()
+```
+
+# Cleaning the Data
+
+```{python}
+batting['AVG'] = (batting['H'] / batting['AB']).round(3)
+batting['OBP'] = ((batting['H'] + batting['BB'] + batting['HBP']) / (batting['AB'] + batting['BB'] + batting['HBP'] + batting['SF'])).round(3)
+batting['SLG'] = ((batting['H'] + batting['2B'] + 2 * batting['3B'] + 3 * batting['HR']) / batting['AB']).round(3)
+batting['OPS'] = batting['OBP'] + batting['SLG']
+batting['K_rate'] = (batting['SO'] / batting['AB']).round(3)
+batting['BB_rate'] = (batting['BB'] / batting['AB']).round(3)
+batting['next_year'] = batting['yearID'] + 1
+batting = batting[(batting['stint'] == 1) & (batting['yearID'] >= 2006) & (batting['AB'] >= 300)]
+len(batting)
+```
+
+# Comments:
+I made the offensive stats I wanted to use be batting average, on-base percentage, slugging, OPS, strikeout rate, as well as walk rate. I also included a next_year column so that I could match each season to the season after. I would keep each players first team of the season (in case they got traded) and I focused on the modern era.
+
+```{python}
+votes['share'] = votes['pointsWon'] / votes['pointsMax']
+votes['group'] = votes['awardID'] + votes['yearID'].astype('str') + votes['lgID']
+votes['last_year'] = votes['yearID'] - 1
+top_share = votes.groupby('group')['share'].max().reset_index()
+top_share.columns = ['group', 'top_share']
+votes = pd.merge(
+  left = votes,
+  right = top_share,
+  on = "group",
+  how = "left"
+)
+votes['mvp'] = (votes['share'] == votes['top_share']).astype('int')
+votes = votes[(votes['awardID'] == 'Most Valuable Player') & (votes['mvp'] == 1)]
+votes[['playerID', 'yearID', 'lgID']].tail()
+```
+
+# Comments: 
+The voting file has every player who recieved MVP votes, so I needed to filter out to who had actually won. In doing so, I divided the points each player got to the most points a player could recieve. I then found the highest share in each league/year and that player is the MVP. At the end of the filter I only kept the MVP winners. 
+
+
+```{python}
+next_mvp = votes[['playerID', 'last_year', 'mvp']]
+next_mvp.columns = ['playerID', 'yearID', 'next_mvp']
+last_season = batting[['playerID', 'next_year', 'OPS', 'HR']]
+last_season.columns = ['playerID', 'yearID', 'last_OPS', 'last_HR']
+players = pd.merge(
+  left = batting,
+  right = next_mvp,
+  on = ['playerID', 'yearID'],
+  how = "left",
+  indicator = True
+)
+print(players['_merge'].value_counts())
+players = players.drop(columns=['_merge'])
+players = pd.merge(
+  left = players,
+  right = last_season,
+  on = ['playerID', 'yearID'],
+  how = "left"
+)
+players = pd.merge(
+  left = players,
+  right = people[['playerID', 'nameFirst', 'nameLast']],
+  on = "playerID",
+  how = "left"
+)
+len(players)
+```
+
+# Comments:
+To merge the data I matched each player's season to whether or not he had won the MVP next season. I also added his OPS and homeruns from the prior season to match his first and last name. The ;eft_only count shows the players who did not win the MVP the next season. 
+
+
+```{python}
+players['mvp'] = players['next_mvp'].apply(lambda x: 1 if x == 1 else 0)
+players = players[players['yearID'] < 2025]
+players['mvp'].value_counts()
+```
+
+# Comments:
+I made the target column named mvp. It is 1 if the player won MVP the following season and 0 if he did not. I also filtered out the 2025 season because it is not updated yet.
+
+## Question 1: How do next season's MVPs compare to the other players statistically?
+
+```{python}
+averages = players.groupby('mvp')[['AVG', 'OPS', 'HR', 'RBI', 'R', 'SB']].mean().round(2)
+averages
+```
+
+# Comments:
+I grouped the players by whether or not they had won the mvp the next season and found the average of their season stats. I also wanted to see how much better future MVPs are compared to the rest. The future MVPs average a .920 OPS, and 30 home runs, compared to the rest with a .760 OPS and 16 homeruns.
+
+## Question 2: Do MVPs stand out in homerun and OPS?
+
+```{python}
+winners = players[players['mvp'] == 1]
+others = players[players['mvp'] == 0]
+plt.scatter(others['OPS'], others['HR'], color='gray', alpha=0.3, label='Did Not Win MVP Next Season')
+plt.scatter(winners['OPS'], winners['HR'], color='#0C2340', label='Won MVP Next Season')
+plt.xlabel('OPS This Season')
+plt.ylabel('Home Runs This Season')
+plt.title('OPS and Home Runs of Next Season MVPs')
+plt.legend()
+plt.show()
+```
+
+# Comments: 
+I plotted every player's OPS and home runs on a scatter plot. The gray dots are players who did not win MVP the next season and the dark blue dots are the ones who did. Most od the MVP dots are in the top right because they typically had a high OPS and a lot of home runs the season before. 
+
+## Question 3: Does a .900 or higher OPS make a player more liikely to win the MVP next season?
+
+```{python}
+high = players[players['OPS'] >= 0.9]
+low = players[players['OPS'] < 0.9]
+rates = pd.Series([low['mvp'].mean() * 100, high['mvp'].mean() * 100], index=['OPS Under .900', 'OPS .900 or Higher'])
+rates.plot(kind='bar', rot=0, color=['gray', '#0C2340'], figsize=(8, 6), title='Percent of Players Who Won MVP the Next Season')
+plt.ylabel('Percent Won MVP')
+plt.show()
+```
+
+# Comments:
+I split the players into two main groups, OPS of greater than .900 and under .900. I found the percent of each group that won MVP the next season and showed it using a bar chart. Players with a .900 or higher OPS won MVP 4.8% of the time, compared to only 0.4% for everyone else. That makes the players 12x more likely to win. 
+
+## Question 4: How does the OPS of next season's MVPs compare to the league average?
+
+```{python}
+model_data = players[['nameFirst', 'nameLast', 'yearID', 'mvp', 'AVG', 'OPS', 'HR', 'R', 'RBI', 'SB', 'BB_rate', 'K_rate', 'last_OPS']]
+model_data = model_data.dropna()
+X = sm.add_constant(model_data[['AVG', 'OPS', 'HR', 'R', 'RBI', 'SB', 'BB_rate', 'K_rate', 'last_OPS']])
+y = model_data['mvp']
+sm.OLS(y, X).fit().summary()
+```
+
+# Comments:
+I found the average OPS of all qualified hitters each season and plotted it as a line, I then added a dot for every player who won the MVP the next season. Almost every MVP was above the league average, and most were far above it. A few MVPs had below average seasons the season before which shows a break out MVP season is extremely rare.
+
+## Question 5: Which offensive stats matter the most?
+
+```{python}
+X = sm.add_constant(model_data[['AVG', 'OPS', 'HR', 'R', 'RBI', 'SB', 'BB_rate', 'K_rate', 'last_OPS']])
+y = model_data['mvp']
+sm.OLS(y, X).fit().summary()
+```
+
+# Comments:
+I put all of the offensive stats and the player's OPS from the season before into one regression model. This showed which stats truly matter the most when they are compared together. Stats with a p-value under 0.05 are the ones that significantly predict winning MVP the next season. Batting average, home runs, walk rate, stolen bases, and OPS were all significant from the season before. RBIS and strikeout rate wee not important. 
+
+## Question 6: Can the model predict recent MVPs before the season?
+
+```{python}
+train = model_data[model_data['yearID'] < 2018]
+test = model_data[model_data['yearID'] >= 2018]
+X = sm.add_constant(train[['AVG', 'OPS', 'HR', 'R', 'RBI', 'SB', 'BB_rate', 'K_rate', 'last_OPS']])
+y = train['mvp']
+model = sm.OLS(y, X).fit()
+probabilities = model.predict(sm.add_constant(test[['AVG', 'OPS', 'HR', 'R', 'RBI', 'SB', 'BB_rate', 'K_rate', 'last_OPS']]))
+results = pd.concat([test[['nameFirst', 'nameLast', 'yearID', 'mvp']], probabilities], axis=1)
+results.columns = ['nameFirst', 'nameLast', 'yearID', 'mvp', 'predicted']
+results.sort_values(by='predicted', ascending=False).head(10).round(3)
+```
+
+# Comments:
+I trained the model on seasons before 2018 and tested it on 2018 and after, so it was predicting seson it had never seen. I then ranked the test players by how likely the model though they would expect to the MVP and it looked at the top 10 canidates. Looking at the model four of the nine real MVPs made the top 10. This shows that past offesnive stats can point to the right players but they cannot predict every MVP. 
